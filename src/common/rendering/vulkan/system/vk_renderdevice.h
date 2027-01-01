@@ -214,6 +214,7 @@ public:
 	bool SupportsBackgroundCache() override { return bgTransferEnabled; }
 	void StopBackgroundCache() override;
 	void FlushBackground() override;
+	void PrecachePipelines() override;
 	float CacheProgress() override;
 	void UpdateBackgroundCache(bool flush = false) override;
 	void UploadLoadedTextures(bool flush = false);

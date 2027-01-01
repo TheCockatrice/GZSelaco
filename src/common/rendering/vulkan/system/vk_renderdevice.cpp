@@ -572,6 +572,11 @@ bool VkModelLoadThread::loadResource(VkModelLoadIn& input, VkModelLoadOut& outpu
 
 // END Background Loader Stuff =====================================================
 
+void VulkanRenderDevice::PrecachePipelines()
+{
+	mRenderPassManager->PrecachePipelines();
+}
+
 void VulkanRenderDevice::FlushBackground() {
 	ResumeBackgroundCache();	// Force resume background cache, since it has to finish up!
 

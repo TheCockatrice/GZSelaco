@@ -42,6 +42,7 @@ VkRenderPassManager::VkRenderPassManager(VulkanRenderDevice* fb) : fb(fb)
 	FString path = M_GetCachePath(true);
 	CreatePath(path.GetChars());
 	CacheFilename = path + "/pipelinecache.zdpc";
+	ListFilename = path + "/pipelinelist.txt";
 
 	PipelineCacheBuilder builder;
 	builder.DebugName("PipelineCache");
@@ -68,6 +69,12 @@ VkRenderPassManager::VkRenderPassManager(VulkanRenderDevice* fb) : fb(fb)
 
 VkRenderPassManager::~VkRenderPassManager()
 {
+	SavePipelineCache();
+}
+
+void VkRenderPassManager::SavePipelineCache()
+{
+	CacheDirty = false;
 	try
 	{
 		auto data = PipelineCache->GetCacheData();
@@ -236,7 +243,10 @@ VulkanPipeline *VkRenderPassSetup::GetPipeline(const VkPipelineKey &key)
 {
 	auto &item = Pipelines[key];
 	if (!item)
+	{
 		item = CreatePipeline(key);
+		fb->GetRenderPassManager()->RememberPipeline(PassKey, key);
+	}
 	return item.get();
 }
 

@@ -244,6 +244,8 @@ public:
 	virtual void StopBackgroundCache() { }
 	// Wait for all background loads to finish, then update background cache
 	virtual void FlushBackground() { }	
+	// Create the pipelines that are known to be needed, so that this does not have to happen during gameplay
+	virtual void PrecachePipelines() { }
 	
 	virtual FMaterial* CreateMaterial(FGameTexture* tex, int scaleflags);
 	virtual void BeginFrame() {}

@@ -8,6 +8,8 @@
 #include "hw_renderstate.h"
 #include <string.h>
 #include <map>
+#include <set>
+#include <string>
 
 class VulkanRenderDevice;
 class VkPPShader;
@@ -59,6 +61,7 @@ public:
 
 	VulkanRenderPass *GetRenderPass(int clearTargets);
 	VulkanPipeline *GetPipeline(const VkPipelineKey &key);
+	std::unique_ptr<VulkanPipeline> CreatePipeline(const VkPipelineKey &key);
 
 	VkRenderPassKey PassKey;
 	std::unique_ptr<VulkanRenderPass> RenderPasses[8];
@@ -66,7 +69,6 @@ public:
 
 private:
 	std::unique_ptr<VulkanRenderPass> CreateRenderPass(int clearTargets);
-	std::unique_ptr<VulkanPipeline> CreatePipeline(const VkPipelineKey &key);
 
 	VulkanRenderDevice* fb = nullptr;
 };
@@ -138,7 +140,16 @@ public:
 
 	VulkanPipelineCache* GetCache() { return PipelineCache.get(); }
 
+	// vk_pipelinelist.cpp
+	void PrecachePipelines();
+	void RememberPipeline(const VkRenderPassKey &pass, const VkPipelineKey &key);
+
 private:
+	void SavePipelineCache();
+	void LoadPipelineList();
+	std::string DescribePipeline(const VkRenderPassKey &pass, const VkPipelineKey &key);
+	bool ParsePipeline(const std::string &line, VkRenderPassKey &pass, VkPipelineKey &key);
+
 	VulkanRenderDevice* fb = nullptr;
 
 	std::map<VkRenderPassKey, std::unique_ptr<VkRenderPassSetup>> RenderPassSetup;
@@ -149,4 +160,10 @@ private:
 
 	FString CacheFilename;
 	std::unique_ptr<VulkanPipelineCache> PipelineCache;
+	bool CacheDirty = false;
+
+	FString ListFilename;
+	std::set<std::string> KnownPipelines;	// everything, including LocalPipelines
+	std::set<std::string> LocalPipelines;	// the contents of ListFilename
+	bool PipelineListLoaded = false;
 };

@@ -612,6 +612,7 @@ void P_SetupLevel(FLevelLocals *Level, int position, bool newGame, int mapVersio
 	if (screen->SupportsBackgroundCache()) {
 		screen->FlushBackground();
 	}
+	screen->PrecachePipelines();
 
 	// preload graphics and sounds
 	if (precache)

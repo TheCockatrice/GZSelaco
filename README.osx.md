@@ -41,6 +41,12 @@ You can also move `Selaco.app` to the Applications folder. Saves are in `~/Docum
 
 The version of the game has to match the engine source. This source (upstream, November 2026) was tested with the default Steam version (build 27475575, December 2026) and the older branch `v201_patched_chapter2` (v0.201a). Both ship the same `SELACO.exe` and `gzdoom.pk3`. Other versions may not work.
 
+## Stutter when something appears for the first time
+
+Metal needs up to half a second to compile a pipeline (a shader combined with its render state), and the engine used to do that on the frame that first needed it. Now it creates all known pipelines while a level loads. The very first load therefore takes a few seconds longer; after that macOS has them cached.
+
+The initial list is `wadsrc/static/vkpipelines.txt`. Pipelines that are missing from it still cause one pause, and are then remembered in `~/Library/Application Support/zdoom/cache/pipelinelist.txt`. Set `vk_precache_pipelines` to `false` to turn this off.
+
 ## OpenGL
 
 Use Vulkan, which is the default. Selaco has BC7 compressed textures, and the macOS OpenGL driver does not support them on every Mac: the menu background is black then. `Contents/Scripts/build_dxt_wad.py` inside the app converts the textures to a supported format and adds the result to the configuration. It needs ImageMagick and the Python packages from `requirements.txt` next to it. This path is not maintained.
