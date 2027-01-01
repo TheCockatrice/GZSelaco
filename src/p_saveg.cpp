@@ -1120,21 +1120,23 @@ void FLevelLocals::Serialize(FSerializer &arc, bool hubload)
 //
 //==========================================================================
 
-void FLevelLocals::SnapshotLevel()
+bool FLevelLocals::WriteSnapshot(FSerializer &arc)
 {
 	info->Snapshot.Clean();
 
-	if (info->isValid())
-	{
-		FDoomSerializer arc(this);
+	if (!info->isValid() || !arc.OpenWriter(save_formatted))
+		return false;
 
-		if (arc.OpenWriter(save_formatted))
-		{
-			SaveVersion = SAVEVER;
-			Serialize(arc, false);
-			info->Snapshot = arc.GetCompressedOutput();
-		}
-	}
+	SaveVersion = SAVEVER;
+	Serialize(arc, false);
+	return true;
+}
+
+void FLevelLocals::SnapshotLevel()
+{
+	FDoomSerializer arc(this);
+	if (WriteSnapshot(arc))
+		info->Snapshot = arc.GetCompressedOutput();
 }
 
 //==========================================================================

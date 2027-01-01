@@ -4211,6 +4211,8 @@ int GameMain()
 
 void D_Cleanup()
 {
+	G_FinishPendingSave();
+
 	if (demorecording)
 	{
 		G_CheckDemoStatus();

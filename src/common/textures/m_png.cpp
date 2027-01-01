@@ -180,6 +180,18 @@ bool M_CreatePNG (FileWriter *file, const uint8_t *buffer, const PalEntry *palet
 	return M_SaveBitmap (buffer, color_type, width, height, pitch, file);
 }
 
+bool M_CreatePNG (FileWriter *file, const FRawImage &image)
+{
+	int pitch = image.Width * (image.Format == SS_RGB ? 3 : image.Format == SS_BGRA ? 4 : 1);
+	const uint8_t *pixels = image.Pixels.Data();
+	if (image.UpsideDown)
+	{
+		pixels += (image.Height - 1) * pitch;
+		pitch = -pitch;
+	}
+	return M_CreatePNG (file, pixels, image.Format == SS_PAL ? image.Palette : nullptr, image.Format, image.Width, image.Height, pitch, image.Gamma);
+}
+
 //==========================================================================
 //
 // M_CreateDummyPNG

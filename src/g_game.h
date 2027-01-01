@@ -30,6 +30,10 @@
 
 struct event_t;
 
+// Saving collects the game state at once but compresses it on another thread.
+// This waits for that and writes the file. Call it before touching savegame files.
+void G_FinishPendingSave();
+
 #include <functional>
 
 #include "dobjgc.h"

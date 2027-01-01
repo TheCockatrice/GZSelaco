@@ -331,7 +331,8 @@ public:
 
 void CleanSWDrawer();
 sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bounds, float fov, float ratio, float fovratio, bool mainview, bool toscreen, bool isSavePic = false);
-void WriteSavePic(player_t* player, FileWriter* file, int width, int height);
+struct FRawImage;
+void RenderSavePic(player_t* player, FRawImage& pic, int width, int height);
 sector_t* RenderView(player_t* player);
 
 

@@ -173,6 +173,7 @@ private:
 	void PlayerSpawnPickClass (int playernum);
 
 public:
+	bool WriteSnapshot(FSerializer &arc);
 	void SnapshotLevel();
 	void UnSnapshotLevel(bool hubLoad);
 

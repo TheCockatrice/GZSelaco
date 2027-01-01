@@ -27,6 +27,8 @@
 #include <stdio.h>
 #include <stddef.h>
 #include <memory>
+#include <chrono>
+#include <future>
 
 #include "i_time.h"
 
@@ -112,6 +114,7 @@ void	G_DoVictory (void);
 void	G_DoWorldDone (void);
 void	G_DoSaveGame (bool okForQuicksave, bool forceQuicksave, FString filename, const char *description, int32_t flags = 0);
 void	G_DoAutoSave ();
+static void	G_CheckPendingSave ();
 void	G_DoQuickSave ();
 
 void STAT_Serialize(FSerializer &file);
@@ -229,6 +232,7 @@ int32_t			savegameflags;
 FString			shotfile;
 
 FString savename;
+extern level_info_t TheDefaultLevelInfo;
 FString BackupSaveName;
 
 bool SendLand;
@@ -1124,6 +1128,8 @@ void G_Ticker ()
 	int i;
 	gamestate_t	oldgamestate;
 
+	G_CheckPendingSave();
+
 	// @Cockatrice - Restore background texture loading if paused
 	if (screen->BackgroundCachePaused()) {
 		screen->ResumeBackgroundCache();
@@ -1755,6 +1761,8 @@ void FLevelLocals::QueueBody (AActor *body)
 EXTERN_CVAR(Bool, sv_singleplayerrespawn)
 void FLevelLocals::DoReborn (int playernum, bool freshbot)
 {
+	G_FinishPendingSave();
+
 	if (!multiplayer && !(flags2 & LEVEL2_ALLOWRESPAWN) && !sv_singleplayerrespawn &&
 		!G_SkillProperty(SKILLP_PlayerRespawn))
 	{
@@ -2011,6 +2019,8 @@ void FinishLoadingCVars();
 
 void G_DoLoadGame ()
 {
+	G_FinishPendingSave();
+
 	SetupLoadingCVars();
 	bool hidecon;
 
@@ -2321,6 +2331,8 @@ extern time_t epochoffset;
 // @cockatrice - Because of cloud saving, saves can come in from anywhere, which means quicksave numbers are completely unreliable
 // Instead of using the number system, find all quicksaves, and if we are over the rotation count we overwrite the oldest one
 FString G_FindSaveFilename(const char* header, int count = 1) {
+	G_FinishPendingSave();
+
 	TArray<FString> saveFiles;
 	FString filename, file;
 	int i, firstValidIndex = -1;
@@ -2539,27 +2551,146 @@ static void PutSaveComment (FSerializer &arc, int32_t &flags, bool quicksave, bo
 	arc("Flags", flags);
 }
 
-static void PutSavePic (FileWriter *file, int width, int height)
+// Everything that is needed to finish a save after the game state has been collected.
+struct FPendingSave
 {
-	if (width <= 0 || height <= 0 || !storesavepic)
+	struct FJson
 	{
-		M_CreateDummyPNG (file);
+		const char *Data = nullptr;		// owned by the serializer
+		unsigned Size = 0;
+		FCompressedBuffer Compressed = {};
+	};
+
+	FSerializer InfoArc;		// this is for displayable info about the savegame
+	FSerializer GlobalsArc;		// and this for non-level related info that must be saved.
+	FDoomSerializer LevelArc;
+	FJson Info, Globals, Level;
+
+	FRawImage Picture;			// has no pixels if no picture should be stored
+	BufferWriter PictureFile;
+	FString Software, MapName, LevelFilename;
+
+	TArray<FString> OtherFilenames;			// snapshots of the other levels in the hub
+	TArray<FCompressedBuffer> OtherLevels;
+
+	FString Filename, Description;
+	bool OkForQuicksave = false, ForceQuicksave = false;
+	int Date = 0, TotalTime = 0, LevelNum = 0;
+	int32_t Flags = 0;
+
+	std::future<void> Worker;
+
+	FPendingSave(FLevelLocals *l) : LevelArc(l) {}
+	~FPendingSave()
+	{
+		if (Worker.valid()) Worker.wait();
+		Info.Compressed.Clean();
+		Globals.Compressed.Clean();
+		Level.Compressed.Clean();
+		for (auto &buffer : OtherLevels) buffer.Clean();
+	}
+
+	// Runs on another thread. May only use the contents of this struct.
+	void Compress()
+	{
+		for (auto json : { &Info, &Globals, &Level })
+		{
+			if (json->Data) json->Compressed = FSerializer::CompressOutput(json->Data, json->Size);
+		}
+
+		if (Picture.Pixels.Size() > 0) M_CreatePNG(&PictureFile, Picture);
+		else M_CreateDummyPNG(&PictureFile);
+		// put some basic info into the PNG so that this isn't lost when the image gets extracted.
+		M_AppendPNGText(&PictureFile, "Software", Software.GetChars());
+		M_AppendPNGText(&PictureFile, "Title", Description.GetChars());
+		M_AppendPNGText(&PictureFile, "Current Map", MapName.GetChars());
+		M_FinishPNG(&PictureFile);
+	}
+};
+
+static std::unique_ptr<FPendingSave> PendingSave;
+
+void G_FinishPendingSave()
+{
+	if (!PendingSave) return;
+
+	// NotifyNewSave may end up here again, so there must not be a pending save anymore.
+	auto save = std::move(PendingSave);
+	bool succeeded = false;
+
+	try
+	{
+		save->Worker.get();
+
+		TArray<FCompressedBuffer> content;
+		auto add = [&](FCompressedBuffer buffer, const char *name)
+		{
+			buffer.filename = name;
+			content.Push(buffer);
+		};
+
+		auto picdata = save->PictureFile.GetBuffer();
+		add({ picdata->size(), picdata->size(), FileSys::METHOD_STORED, static_cast<unsigned int>(crc32(0, picdata->data(), (unsigned)picdata->size())), (char*)picdata->data() }, "savepic.png");
+		add(save->Info.Compressed, "info.json");
+		add(save->Globals.Compressed, "globals.json");
+		if (save->Level.Data) add(save->Level.Compressed, save->LevelFilename.GetChars());
+		for (unsigned i = 0; i < save->OtherLevels.Size(); i++)
+			add(save->OtherLevels[i], save->OtherFilenames[i].GetChars());
+
+		if (WriteZip(save->Filename.GetChars(), content.Data(), content.Size()))
+		{
+			// Check whether the file is ok by trying to open it.
+			FResourceFile *test = FResourceFile::OpenResourceFile(save->Filename.GetChars(), true);
+			if (test != nullptr)
+			{
+				delete test;
+				succeeded = true;
+			}
+		}
+	}
+	catch (const std::exception &err)
+	{
+		Printf(PRINT_HIGH, "%s\n", err.what());
+	}
+
+	if (succeeded)
+	{
+		savegameManager.NotifyNewSave(save->Filename, save->Description, save->Date, save->OkForQuicksave, save->ForceQuicksave, save->TotalTime, save->LevelNum, save->Flags);
+		BackupSaveName = save->Filename;
+
+		if (longsavemessages) Printf("%s (%s)\n", GStrings.GetString("GGSAVED"), save->Filename.GetChars());
+		else Printf("%s\n", GStrings.GetString("GGSAVED"));
 	}
 	else
 	{
+		Printf(PRINT_HIGH, "%s\n", GStrings.GetString("TXT_SAVEFAILED"));
+	}
+}
+
+static void G_CheckPendingSave()
+{
+	if (PendingSave && PendingSave->Worker.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+	{
+		G_FinishPendingSave();
+	}
+}
+
+static void PutSavePic (FRawImage &pic, int width, int height)
+{
+	if (width > 0 && height > 0 && storesavepic)
+	{
 		D_Render([&]()
 			{
-				WriteSavePic(&players[consoleplayer], file, width, height);
+				RenderSavePic(&players[consoleplayer], pic, width, height);
 			}, false);
 	}
 }
 
 void G_DoSaveGame (bool okForQuicksave, bool forceQuicksave, FString filename, const char *description, int32_t flags)
 {
-	TArray<FCompressedBuffer> savegame_content;
-	TArray<FString> savegame_filenames;
-
 	char buf[100];
+
+	G_FinishPendingSave();
 
 	// Do not even try, if we're not in a level. (Can happen after
 	// a demo finishes playback.)
@@ -2576,16 +2707,19 @@ void G_DoSaveGame (bool okForQuicksave, bool forceQuicksave, FString filename, c
 	if (cl_waitforsave)
 		I_FreezeTime(true);
 
+	auto save = std::make_unique<FPendingSave>(&level);
+
 	insave = true;
 	try
 	{
-		level.SnapshotLevel();
+		if (level.WriteSnapshot(save->LevelArc))
+		{
+			save->Level.Data = save->LevelArc.GetOutput(&save->Level.Size);
+		}
 	}
 	catch(CRecoverableError &err)
 	{
-		// delete the snapshot. Since the save failed it is broken.
 		insave = false;
-		level.info->Snapshot.Clean();
 		Printf(PRINT_HIGH, "Save failed\n");
 		Printf(PRINT_HIGH, "%s\n", err.GetMessage());
 		// The time freeze must be reset if the save fails.
@@ -2601,21 +2735,15 @@ void G_DoSaveGame (bool okForQuicksave, bool forceQuicksave, FString filename, c
 		throw;
 	}
 
-	BufferWriter savepic;
-	FSerializer savegameinfo;		// this is for displayable info about the savegame
-	FSerializer savegameglobals;	// and this for non-level related info that must be saved.
+	FSerializer &savegameinfo = save->InfoArc;
+	FSerializer &savegameglobals = save->GlobalsArc;
 
 	savegameinfo.OpenWriter(true);
 	savegameglobals.OpenWriter(save_formatted);
 
 	SaveVersion = SAVEVER;
-	PutSavePic(&savepic, SAVEPICWIDTH, SAVEPICHEIGHT);
+	PutSavePic(save->Picture, SAVEPICWIDTH, SAVEPICHEIGHT);
 	mysnprintf(buf, countof(buf), GAMENAME " %s", GetVersionString());
-	// put some basic info into the PNG so that this isn't lost when the image gets extracted.
-	M_AppendPNGText(&savepic, "Software", buf);
-	M_AppendPNGText(&savepic, "Title", description);
-	M_AppendPNGText(&savepic, "Current Map", primaryLevel->MapName.GetChars());
-	M_FinishPNG(&savepic);
 
 	int ver = SAVEVER;
 	savegameinfo.AddString("Software", buf)
@@ -2663,55 +2791,34 @@ void G_DoSaveGame (bool okForQuicksave, bool forceQuicksave, FString filename, c
 		savegameglobals("nextskill", NextSkill);
 	}
 
-	auto picdata = savepic.GetBuffer();
-	FCompressedBuffer bufpng = { picdata->size(), picdata->size(), FileSys::METHOD_STORED, static_cast<unsigned int>(crc32(0, &(*picdata)[0], picdata->size())), (char*)&(*picdata)[0] };
+	save->Info.Data = savegameinfo.GetOutput(&save->Info.Size);
+	save->Globals.Data = savegameglobals.GetOutput(&save->Globals.Size);
 
-	savegame_content.Push(bufpng);
-	savegame_filenames.Push("savepic.png");
-	savegame_content.Push(savegameinfo.GetCompressedOutput());
-	savegame_filenames.Push("info.json");
-	savegame_content.Push(savegameglobals.GetCompressedOutput());
-	savegame_filenames.Push("globals.json");
-	G_WriteSnapshots (savegame_filenames, savegame_content);
-	
-	for (unsigned i = 0; i < savegame_content.Size(); i++)
-		savegame_content[i].filename = savegame_filenames[i].GetChars();
-
-	bool succeeded = false;
-
-	if (WriteZip(filename.GetChars(), savegame_content.Data(), savegame_content.Size()))
+	// The other levels' snapshots can be replaced before the file gets written, so they must be copied.
+	G_WriteSnapshots(save->OtherFilenames, save->OtherLevels);
+	for (auto &buffer : save->OtherLevels)
 	{
-		// Check whether the file is ok by trying to open it.
-		FResourceFile *test = FResourceFile::OpenResourceFile(filename.GetChars(), true);
-		if (test != nullptr)
-		{
-			delete test;
-			succeeded = true;
-		}
+		char *copy = new char[buffer.mCompressedSize];
+		memcpy(copy, buffer.mBuffer, buffer.mCompressedSize);
+		buffer.mBuffer = copy;
 	}
 
-	if (succeeded)
-	{
-		savegameManager.NotifyNewSave(filename, description, cdatei, okForQuicksave, forceQuicksave, level.totaltime, level.levelnum, flags);
-		BackupSaveName = filename;
+	save->LevelFilename.Format(level.info == &TheDefaultLevelInfo ? "%s.mapd.json" : "%s.map.json", level.info->MapName.GetChars());
+	save->LevelFilename.ToLower();
+	save->Software = buf;
+	save->MapName = primaryLevel->MapName;
+	save->Filename = filename;
+	save->Description = description;
+	save->OkForQuicksave = okForQuicksave;
+	save->ForceQuicksave = forceQuicksave;
+	save->Date = cdatei;
+	save->TotalTime = level.totaltime;
+	save->LevelNum = level.levelnum;
+	save->Flags = flags;
 
-		if (longsavemessages) Printf("%s (%s)\n", GStrings.GetString("GGSAVED"), filename.GetChars());
-		else Printf("%s\n", GStrings.GetString("GGSAVED"));
-	}
-	else
-	{
-		Printf(PRINT_HIGH, "%s\n", GStrings.GetString("TXT_SAVEFAILED"));
-	}
+	save->Worker = std::async(std::launch::async, &FPendingSave::Compress, save.get());
+	PendingSave = std::move(save);
 
-
-	// delete the JSON buffers we created just above. Everything else will
-	// either still be needed or taken care of automatically.
-	savegame_content[1].Clean();
-	savegame_content[2].Clean();
-
-	// We don't need the snapshot any longer.
-	level.info->Snapshot.Clean();
-		
 	insave = false;
 
 	if (cl_waitforsave)

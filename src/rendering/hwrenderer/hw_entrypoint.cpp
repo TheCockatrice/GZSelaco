@@ -200,17 +200,16 @@ sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bou
 	return mainvp.sector;
 }
 
-void DoWriteSavePic(FileWriter* file, ESSType ssformat, uint8_t* scr, int width, int height, sector_t* viewsector, bool upsidedown)
+// Applies the screen blend to the pixels in pic and completes its description. Encoding is up to the caller.
+void FinishSavePic(FRawImage& pic, ESSType ssformat, int width, int height, sector_t* viewsector, bool upsidedown)
 {
-	PalEntry palette[256];
+	uint8_t* scr = pic.Pixels.Data();
 	PalEntry modulateColor;
 	auto blend = V_CalcBlend(viewsector, &modulateColor);
-	int pixelsize = 1;
 	// Apply the screen blend, because the renderer does not provide this.
 	if (ssformat == SS_RGB)
 	{
 		int numbytes = width * height * 3;
-		pixelsize = 3;
 		if (modulateColor != 0xffffffff)
 		{
 			float r = modulateColor.r / 255.f;
@@ -237,17 +236,14 @@ void DoWriteSavePic(FileWriter* file, ESSType ssformat, uint8_t* scr, int width,
 	else
 	{
 		// Apply the screen blend to the palette. The colormap related parts get skipped here because these are already part of the image.
-		DoBlending(GPalette.BaseColors, palette, 256, uint8_t(blend.X), uint8_t(blend.Y), uint8_t(blend.Z), uint8_t(blend.W * 255));
+		DoBlending(GPalette.BaseColors, pic.Palette, 256, uint8_t(blend.X), uint8_t(blend.Y), uint8_t(blend.Z), uint8_t(blend.W * 255));
 	}
 
-	int pitch = width * pixelsize;
-	if (upsidedown)
-	{
-		scr += ((height - 1) * width * pixelsize);
-		pitch *= -1;
-	}
-
-	M_CreatePNG(file, scr, ssformat == SS_PAL ? palette : nullptr, ssformat, width, height, pitch, vid_gamma);
+	pic.Format = ssformat;
+	pic.Width = width;
+	pic.Height = height;
+	pic.UpsideDown = upsidedown;
+	pic.Gamma = vid_gamma;
 }
 
 //===========================================================================
@@ -256,11 +252,11 @@ void DoWriteSavePic(FileWriter* file, ESSType ssformat, uint8_t* scr, int width,
 //
 //===========================================================================
 
-void WriteSavePic(player_t* player, FileWriter* file, int width, int height)
+void RenderSavePic(player_t* player, FRawImage& pic, int width, int height)
 {
 	if (!V_IsHardwareRenderer())
 	{
-		SWRenderer->WriteSavePic(player, file, width, height);
+		SWRenderer->RenderSavePic(player, pic, width, height);
 	}
 	else
 	{
@@ -292,10 +288,10 @@ void WriteSavePic(player_t* player, FileWriter* file, int width, int height)
 		RenderState.EnableStencil(false);
 		RenderState.SetNoSoftLightLevel();
 		
-		TArray<uint8_t> scr(width * height * 3, true);
-		screen->CopyScreenToBuffer(width, height, scr.Data());
+		pic.Pixels.Resize(width * height * 3);
+		screen->CopyScreenToBuffer(width, height, pic.Pixels.Data());
 
-		DoWriteSavePic(file, SS_RGB, scr.Data(), width, height, viewsector, screen->FlipSavePic());
+		FinishSavePic(pic, SS_RGB, width, height, viewsector, screen->FlipSavePic());
 
 		// Switch back the screen render buffers
 		screen->SetViewportRects(nullptr);

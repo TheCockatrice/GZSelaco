@@ -564,6 +564,7 @@ void G_NewInit ()
 		p->userinfo.TransferFrom(saved_ui);
 		playeringame[i] = false;
 	}
+	G_FinishPendingSave();	// sets BackupSaveName
 	BackupSaveName = "";
 	consoleplayer = 0;
 	NextSkill = -1;

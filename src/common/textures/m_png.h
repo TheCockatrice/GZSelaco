@@ -55,6 +55,21 @@ enum ESSType
 bool M_CreatePNG (FileWriter *file, const uint8_t *buffer, const PalEntry *pal,
 				  ESSType color_type, int width, int height, int pitch, float gamma);
 
+// An unencoded image that owns its pixels, so that it can be encoded later or on another thread.
+struct FRawImage
+{
+	TArray<uint8_t> Pixels;
+	PalEntry Palette[256];		// only used for SS_PAL
+	ESSType Format = SS_RGB;
+	int Width = 0;
+	int Height = 0;
+	bool UpsideDown = false;
+	float Gamma = 1.f;
+};
+
+// Same as above for an FRawImage. Touches no global state besides the png_* CVARs.
+bool M_CreatePNG (FileWriter *file, const FRawImage &image);
+
 // Creates a grayscale 1x1 PNG file. Used for savegames without savepics.
 bool M_CreateDummyPNG (FileWriter *file);
 

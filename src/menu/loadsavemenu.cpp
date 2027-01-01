@@ -62,6 +62,8 @@
 // @Cockatrice - TODO: Honor the savedir folder! We completely ignore it here
 void FSavegameManager::ReadSaveStrings()
 {
+	G_FinishPendingSave();
+
 	if (SaveGames.Size() == 0)
 	{
 		FString filter;
