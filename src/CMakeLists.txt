@@ -35,19 +35,14 @@ endif()
 target_architecture(TARGET_ARCHITECTURE)
 message(STATUS "Architecture is ${TARGET_ARCHITECTURE}")
 
-if (NOT APPLE)
-	if ( ${TARGET_ARCHITECTURE} MATCHES "arm64" )
-		set (ARM64 aarch64)
-	endif()
+if ( ${TARGET_ARCHITECTURE} MATCHES "arm64" )
+	set (ARM64 aarch64)
+endif()
 
-	# Right now only 64 bit is supported.
-	if( ${TARGET_ARCHITECTURE} MATCHES "x86_64" )
-		set( X64 64 )
-	endif()
-
-	if( X64 OR ${TARGET_ARCHITECTURE} MATCHES "i386" )
-		add_definitions( -DARCH_IA32 )
-	endif()
+# Right now only 64 bit is supported.
+if( ${TARGET_ARCHITECTURE} MATCHES "x86_64" )
+	set( X64 64 )
+	add_definitions( -DARCH_IA32 )
 endif()
 
 if( NOT PROJECT_LIBRARIES )
@@ -423,15 +418,14 @@ endif()
 
 # todo: implement an actual crash catcher for ARM
 # for now this is purely experimental
-if( MSVC)
-	if (${TARGET_ARCHITECTURE} MATCHES "arm")
-		set (PLAT_WIN32_SOURCES ${PLAT_WIN32_SOURCES} common/platform/win32/i_crash_arm.cpp )
-		add_definitions( -DNO_SSE -D__ARM__ -DRAPIDJSON_ENDIAN=RAPIDJSON_LITTLEENDIAN)
-	else()
-		set (PLAT_WIN32_SOURCES ${PLAT_WIN32_SOURCES} common/platform/win32/i_crash.cpp )
-	endif()
+if (NOT ${TARGET_ARCHITECTURE} MATCHES "arm" )
+	set (PLAT_WIN32_SOURCES ${PLAT_WIN32_SOURCES} common/platform/win32/i_crash.cpp )
 endif()
-
+if (MSVC AND ${TARGET_ARCHITECTURE} MATCHES "arm")
+	set (PLAT_WIN32_SOURCES ${PLAT_WIN32_SOURCES} common/platform/win32/i_crash_arm.cpp )
+	add_definitions( -DNO_SSE -D__ARM__ -DRAPIDJSON_ENDIAN=RAPIDJSON_LITTLEENDIAN)
+endif()
+	
 set( PLAT_POSIX_SOURCES
 	posix/i_steam.cpp
 	common/platform/posix/i_system_posix.cpp )
@@ -1413,7 +1407,7 @@ elseif(APPLE)
 	# copy our script
 	add_custom_command(TARGET zdoom POST_BUILD  
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/tools/scripts/build_dxt_wad.py $<TARGET_FILE_DIR:zdoom>/../../Contents/Scripts/build_dxt_wad.py )
-		add_custom_command(TARGET zdoom POST_BUILD  
+	add_custom_command(TARGET zdoom POST_BUILD  
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/tools/scripts/requirements.txt $<TARGET_FILE_DIR:zdoom>/../../Contents/Scripts/requirements.txt )
 	# package up all the dynamic libraries and adjust paths
 	add_custom_command(TARGET zdoom POST_BUILD 
@@ -1450,7 +1444,7 @@ if( APPLE )
 	set_target_properties(zdoom PROPERTIES
 		LINK_FLAGS "${LINK_FRAMEWORKS}"
 		MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/posix/osx/selaco.plist"
-		XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "org.drdteam.gzdoom"
+		XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "org.gzselaco.selaco"
 		XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "" )
 
 	# Dymanic libraries like libvulkan.dylib or libMoltenVK.dylib will be loaded by dlopen()

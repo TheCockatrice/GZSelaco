@@ -1,0 +1,11 @@
+# Homebrew packages for build_osx.sh
+brew "cmake"
+brew "ninja"
+brew "pkgconf"
+brew "glib"
+brew "libsndfile"
+brew "libvpx"
+brew "molten-vk"
+brew "openal-soft"
+brew "sdl2-compat"
+brew "webp"

@@ -544,10 +544,6 @@ bool StatDatabase::readRPC(void* data, size_t size) {
 #include <netdb.h>
 #include <sys/un.h>
 
-#ifdef __APPLE__
-#define SOCK_NONBLOCK O_NONBLOCK
-#endif
-
 const std::string IN_FILENAME = "selacoStat1";
 std::string IN_PIPE =  "/tmp/" + IN_FILENAME;
 
@@ -574,10 +570,21 @@ bool StatDatabase::checkConnection() {
 
 bool StatDatabase::connectRPC() {
     if(sock < 0) {
+#ifdef __APPLE__
+        // macOS has no SOCK_NONBLOCK, and writing to a closed socket must not raise SIGPIPE
+        sock = socket(AF_LOCAL, SOCK_STREAM, 0);
+        if(sock < 0) {
+            return false;
+        }
+        int noSigPipe = 1;
+        fcntl(sock, F_SETFL, fcntl(sock, F_GETFL) | O_NONBLOCK);
+        setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, sizeof(noSigPipe));
+#else
         sock = socket(AF_LOCAL, SOCK_STREAM | SOCK_NONBLOCK, 0);
         if(sock < 0) {
             return false;
         }
+#endif
 
         struct hostent* hptr = gethostbyname("127.0.0.1");
         if (!hptr || (hptr->h_addrtype != AF_LOCAL && hptr->h_addrtype != AF_INET))  {
@@ -595,6 +602,7 @@ bool StatDatabase::connectRPC() {
 
         if(connect(sock, (struct sockaddr*) &saddr, sizeof(saddr)) < 0) {
             close(sock);
+            sock = -1;
             return false;
         }
 
@@ -606,7 +614,8 @@ bool StatDatabase::connectRPC() {
 }
 
 void StatDatabase::disconnectRPC() {
-    close(sock);
+    if(sock >= 0) close(sock);
+    sock = -1;
     outReady = false;
 }
 

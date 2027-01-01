@@ -51,7 +51,7 @@ static uint64_t FreezeTime;
 static double lastinputtime;
 int GameTicRate = 35;	// make sure it is not 0, even if the client doesn't set it.
 
-double TimeScale = 1.0;
+static double TimeScale = 1.0;	// not extern, the name conflicts with a type in MacTypes.h
 
 void I_SetTimeScale(double scale)
 {

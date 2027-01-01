@@ -50,15 +50,6 @@ def get_local_dependencies(module_name):
         local_dependencies += [path]
     return local_dependencies
 
-# os.symlink throws an exception if a file or symlink exists already, that's probably good, we don't
-# want to overwrite anything but I'd rather just continue if it's the same symlink
-def create_symlink(source_file, symlink_name):
-    if os.path.islink(symlink_name):
-        current_source_file = os.readlink(symlink_name)
-        if source_file == current_source_file:
-            return
-    os.symlink(source_file, symlink_name)
-
 def add_post_command(args):
     global post_cmds
     post_cmds += [args]
@@ -66,7 +57,15 @@ def add_post_command(args):
 def run_post_commmands():
     for  cmd in post_cmds:
         print(' '.join(cmd))
-        _ = subprocess.run(cmd, stdout=subprocess.PIPE)
+        subprocess.run(cmd, stdout=subprocess.PIPE, check=True)
+
+# install_name_tool invalidates library signatures, and arm64 macOS refuses to load them then.
+# The executable is linker-signed, so install_name_tool signs it again by itself.
+def sign_libraries():
+    for name in sorted(os.listdir(framework_path)):
+        path = os.path.join(framework_path, name)
+        if not os.path.islink(path):
+            subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', path], check=True)
 
 
 # for the executable, we want to
@@ -104,17 +103,19 @@ def process_exe(module_name):
 
     return dependencies
 
+# @rpath and @loader_path in a library refer to the folder it was installed in
+def resolve_dylib_dependency(path, source_dir):
+    for prefix in ("@loader_path", "@rpath"):
+        if path.startswith(prefix + "/"):
+            return os.path.normpath(os.path.join(source_dir, path[len(prefix) + 1:]))
+    return make_abs_path(path)
+
 # for each dylib, we need to
 # 1. copy the dylib (and link) into Frameworks
 # 2. convert paths of non-system dylibs to use @loader_path
 # 3. return any dependencies that need copying
 def process_dylib(module_path):
-    if os.path.islink(module_path):
-        symlink_dir, symlink_name = os.path.split(module_path)
-        target_name = os.readlink(module_path)
-        create_symlink(symlink_name, os.path.join(framework_path, target_name))
-        return [os.path.join(symlink_dir, target_name)]
-    elif match := re.search(r'(.*)/(.*\.framework)/(.*)', module_path):
+    if match := re.search(r'(.*)/(.*\.framework)/(.*)', module_path):
         framework_base = match.group(1)
         framework_name = match.group(2)
         framework_dylib = match.group(3)
@@ -123,14 +124,17 @@ def process_dylib(module_path):
         # the only framework I use is SDL2 and it already has localized it's dependencies
         return []
 
+    # Homebrew and MacPorts libraries are usually symlinks: copy the real file, but keep the
+    # name it is loaded by. Its own relative dependencies are resolved next to the real file.
     module_dir, module_name = os.path.split(module_path)
+    source_dir = os.path.dirname(os.path.realpath(module_path))
     if module_dir != framework_path:
         copyfile(module_path, os.path.join(framework_path, module_name))
     module_path = os.path.join(framework_path, module_name)
     
     dependencies = get_local_dependencies(module_path)
     for i in range(len(dependencies)):
-        dependencies[i] = make_abs_path(dependencies[i])
+        dependencies[i] = resolve_dylib_dependency(dependencies[i], source_dir)
 
     # a dylib will return itself (or more likely a link to itself) as dependency[0], I'm not sure why this is 
     # but my guess is that if you load an outdated library then it'll follow the link and load the newer copy
@@ -185,6 +189,7 @@ def main(argv):
         done.update(needed)
         need.difference_update(done)
     run_post_commmands()
+    sign_libraries()
 
 if __name__ == '__main__':
     print(sys.argv)
